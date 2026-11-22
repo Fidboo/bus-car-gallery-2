@@ -4,6 +4,7 @@ import io
 import logging
 import os
 import secrets
+import socket
 import sqlite3
 import re
 import time
@@ -17,6 +18,7 @@ from urllib.parse import urlencode, urlparse
 from xml.sax.saxutils import escape as xml_escape
 
 from markupsafe import Markup, escape
+from werkzeug.exceptions import ClientDisconnected
 from flask import (
     Flask, render_template, request, redirect, url_for,
     session, send_from_directory, flash, abort, jsonify, g, Response
@@ -531,6 +533,46 @@ def login_required(view):
     return wrapped
 
 
+# ---------------------------------------------------------------------------
+# Uploads that stop half-way. The server has a fixed number of worker threads;
+# a request whose body stops arriving (laptop goes to sleep, Wi-Fi drops in
+# the middle of an upload) used to keep its thread waiting for ever. With
+# enough of those the whole site stopped answering. Now a request body that
+# sends NOTHING for UPLOAD_IDLE_TIMEOUT seconds is given up: its thread is
+# freed and the upload page shows the photo as failed so it can be retried.
+# A slow upload that keeps sending is never cut off.
+# ---------------------------------------------------------------------------
+UPLOAD_IDLE_TIMEOUT = int(os.environ.get("UPLOAD_IDLE_TIMEOUT", "60"))
+
+
+class _BodyIdleTimeout:
+    def __init__(self, wsgi_app):
+        self.wsgi_app = wsgi_app
+
+    def __call__(self, environ, start_response):
+        sock = environ.get("gunicorn.socket")
+        if sock is not None and environ.get("REQUEST_METHOD") in ("POST", "PUT", "PATCH"):
+            try:
+                sock.settimeout(UPLOAD_IDLE_TIMEOUT)
+            except OSError:
+                pass
+        return self.wsgi_app(environ, start_response)
+
+
+app.wsgi_app = _BodyIdleTimeout(app.wsgi_app)
+
+
+@app.errorhandler(socket.timeout)
+@app.errorhandler(ClientDisconnected)        # how werkzeug reports the time-out while reading a form
+def body_stopped_arriving(_exc):
+    app.logger.warning("Gave up on %s %s: nothing received for %s s", request.method, request.path,
+                       UPLOAD_IDLE_TIMEOUT)
+    resp = jsonify(ok=False, error="The upload stopped (nothing arrived for a minute).")
+    resp.status_code = 408
+    resp.headers["Connection"] = "close"
+    return resp
+
+
 @app.before_request
 def redirect_to_canonical_host():
     """301 www.b12ble.com/... and xxx.fly.dev/... to https://b12ble.com/...
@@ -560,7 +602,9 @@ def csrf_protect():
         return None
     if request.path == "/api/hit":      # anonymous page-view signal; changes nothing but a counter
         return None
-    sent = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
+    # Header first: the upload page sends the token there, so the (big) body
+    # isn't read just to find it.
+    sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token") or ""
     expected = session.get("_csrf", "")
     if not expected or not hmac.compare_digest(sent, expected):
         if request.path.startswith(("/upload/file", "/api/")):

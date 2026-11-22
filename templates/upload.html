@@ -602,20 +602,24 @@
         hideBanner();
         uploading = true;
         selected = new Set();
-        todo.forEach(function (p) { p.status = 'pending'; p.progress = 0; p.error = ''; p.flag = false; });
+        todo.forEach(function (p) { p.status = 'pending'; p.progress = 0; p.error = ''; p.errorKind = ''; p.flag = false; });
         refreshAll();
 
         // The gallery shows the newest photo first. Sending the list from the
         // bottom up makes the first photo in the list the newest one, so a batch
         // appears in the gallery in exactly the order it has here.
         var queue = todo.slice().reverse();
-        var i = 0, ok = 0, failed = 0;
+        var i = 0, ok = 0, failed = 0, inARow = 0;
         (function next() {
-            if (i >= queue.length) { return finish(ok, failed); }
+            // The site or the connection is down: stop instead of failing every
+            // remaining photo one by one. The rest simply stays in the list.
+            if (inARow >= 3) { return finish(ok, failed, true); }
+            if (i >= queue.length) { return finish(ok, failed, false); }
             var p = queue[i++];
             btnUpload.textContent = 'Uploading ' + i + ' of ' + queue.length + '…';
             sendOne(p, function (success) {
-                if (success) { ok++; doneByCategory[p.category] = (doneByCategory[p.category] || 0) + 1; } else { failed++; }
+                if (success) { ok++; inARow = 0; doneByCategory[p.category] = (doneByCategory[p.category] || 0) + 1; }
+                else { failed++; inARow = (p.errorKind === 'network' || p.errorKind === 'server') ? inARow + 1 : 0; }
                 next();
             });
         })();
@@ -687,59 +691,123 @@
 
         var startedAt = p.t0 || Date.now();
         var xhr = new XMLHttpRequest();
+        var lastActivity = Date.now(), sentAll = false, settled = false;
+        // A connection that goes completely quiet (computer asleep, Wi-Fi gone)
+        // would otherwise leave the photo "uploading" for ever. 90 s without any
+        // progress while sending, or 2 minutes without an answer afterwards:
+        // give up, so it can be tried again.
+        var watchdog = setInterval(function () {
+            if (Date.now() - lastActivity > (sentAll ? 120000 : 90000)) { stalled = true; xhr.abort(); }
+        }, 5000);
+        var stalled = false;
+        function done(success) {
+            if (settled) return;
+            settled = true; clearInterval(watchdog); updateTile(p); cb(success);
+        }
+        function fail(kind, text) { p.status = 'error'; p.errorKind = kind; p.error = text; done(false); }
         xhr.open('POST', '/upload/file');
         xhr.setRequestHeader('X-CSRF-Token', CSRF_TOKEN);
         xhr.upload.onprogress = function (e) {
+            lastActivity = Date.now();
             if (e.lengthComputable) {
                 var pr = Math.round(e.loaded / e.total * 100);
                 if (pr !== p.progress) { p.progress = pr; updateTile(p); }
             }
         };
+        xhr.upload.onload = function () { sentAll = true; lastActivity = Date.now(); };
         xhr.onload = function () {
             var r = {}; try { r = JSON.parse(xhr.responseText); } catch (e) {}
-            if (xhr.status === 200 && r.ok) {
-                p.status = 'done'; p.progress = 100; p.error = '';
+            var st = xhr.status;
+            if (st === 200 && r.ok) {
+                p.status = 'done'; p.progress = 100; p.error = ''; p.errorKind = '';
                 p.duplicate = !!r.duplicate;
                 p.seconds = Math.round((Date.now() - startedAt) / 1000);
                 if (r.timing && r.timing.total !== undefined) p.serverSeconds = r.timing.total;
-                updateTile(p); cb(true);
+                return done(true);
             }
-            else {
-                p.status = 'error';
-                p.error = r.error || (xhr.status === 413 ? 'File too large (max 50 MB).' : 'Upload failed (' + xhr.status + ').');
-                updateTile(p); cb(false);
-            }
+            if ((xhr.responseURL || '').indexOf('/login') !== -1 || /session expired/i.test(r.error || ''))
+                return fail('session', 'Not uploaded – you were logged out.');
+            if (st === 408) return fail('network', 'Not uploaded – the connection stopped.');
+            if (st === 413) return fail('file', 'Too large (max 50 MB) – this photo can\'t be uploaded.');
+            if (st === 400 && r.error) return fail('file', r.error);
+            if (st === 502 || st === 503 || st === 504 || (st >= 520 && st <= 527))
+                return fail('server', 'Not uploaded – the website didn\'t answer (error ' + st + ').');
+            fail('server', 'Not uploaded – something went wrong on the website (error ' + st + ').');
         };
-        xhr.onerror = function () { p.status = 'error'; p.error = 'Network error. Retry.'; updateTile(p); cb(false); };
+        xhr.onerror = function () { fail('network', 'Not uploaded – the connection was lost.'); };
+        xhr.onabort = function () { fail('network', stalled ? 'Not uploaded – the connection stopped.' : 'Not uploaded.'); };
         xhr.send(fd);
     }
 
-    function finish(ok, failed) {
+    function finish(ok, failed, paused) {
         uploading = false;
-        var box = el('div');
-        var line = el('strong', '', '✓ ' + ok + ' photo' + (ok === 1 ? '' : 's') + ' uploaded');
-        box.appendChild(line);
-        if (failed) box.appendChild(document.createTextNode('  ·  ' + failed + ' failed (marked in red, press Upload to retry)'));
+        var box = el('div', 'o-result');
+        var waiting = photos.filter(function (p) { return p.status === 'pending'; }).length;
+        var kinds = {};
+        photos.forEach(function (p) { if (p.status === 'error') kinds[p.errorKind || 'server'] = (kinds[p.errorKind || 'server'] || 0) + 1; });
+        var problems = failed > 0 || paused;
+
+        var head = el('strong', '', ok ? '✓ ' + ok + ' photo' + (ok === 1 ? '' : 's') + ' uploaded.' : '');
+        if (problems) head.textContent += (ok ? '  ' : '') + (paused ? 'Upload paused.' : '');
+        box.appendChild(head);
+
+        // What went wrong, and exactly what to do about it.
+        function say(text) { box.appendChild(el('p', 'o-result-line', text)); }
+        var notUp = (kinds.network || 0) + (kinds.server || 0) + (paused ? waiting : 0);
+        if (kinds.session) {
+            say('⚠ You were logged out, so ' + kinds.session + ' photo' + (kinds.session === 1 ? ' was' : 's were') + ' not uploaded. ' +
+                'Press "Reload page", log in again and add the same photos once more. Photos that already arrived will not be added twice.');
+        }
+        if (kinds.network || kinds.server || paused) {
+            var why = kinds.server && !kinds.network ? 'the website did not answer' : 'the internet connection was lost';
+            say('⚠ ' + notUp + ' photo' + (notUp === 1 ? ' was' : 's were') + ' not uploaded because ' + why + '. ' +
+                (kinds.server && !kinds.network ? 'Wait a minute, then press "Try again".' : 'Check that the internet is working, then press "Try again".') +
+                ' Keep this page open – your photos are still here. Only the photos that are missing are sent; nothing is uploaded twice.');
+        }
+        if (kinds.file) {
+            say('⚠ ' + kinds.file + ' photo' + (kinds.file === 1 ? '' : 's') + ' cannot be uploaded (the reason is written on ' +
+                (kinds.file === 1 ? 'it' : 'each one') + ' in red). Remove ' + (kinds.file === 1 ? 'it' : 'them') + ' from the list.');
+        }
+
+        var actions = el('div', 'o-result-actions');
+        if ((kinds.network || kinds.server || paused) && !kinds.session) {
+            var again = el('button', 'o-btn-primary', 'Try again'); again.type = 'button';
+            again.addEventListener('click', function () { hideBanner(); startUpload(); });
+            actions.appendChild(again);
+        }
+        if (kinds.session) {
+            var reload = el('button', 'o-btn-primary', 'Reload page'); reload.type = 'button';
+            reload.addEventListener('click', function () { location.reload(); });
+            actions.appendChild(reload);
+        }
         var links = Object.keys(doneByCategory);
         if (links.length) {
-            box.appendChild(document.createTextNode('  ·  View: '));
+            actions.appendChild(document.createTextNode('View: '));
             links.forEach(function (slug, idx) {
                 var a = el('a', '', catLabel(slug) + ' (' + doneByCategory[slug] + ')');
                 a.href = '/category/' + slug;
-                box.appendChild(a);
-                if (idx < links.length - 1) box.appendChild(document.createTextNode(', '));
+                actions.appendChild(a);
+                if (idx < links.length - 1) actions.appendChild(document.createTextNode(', '));
             });
         }
-        var clear = el('button', 'o-link-btn', 'Clear finished'); clear.type = 'button';
-        clear.addEventListener('click', function () {
-            photos.filter(function (p) { return p.status === 'done'; }).forEach(removePhoto);
-            doneByCategory = {}; hideBanner(); refreshAll();
-        });
-        box.appendChild(document.createTextNode('  '));
-        box.appendChild(clear);
-        showBanner(failed ? 'warn' : 'ok', box);
+        if (ok) {
+            var clear = el('button', 'o-link-btn', 'Clear finished'); clear.type = 'button';
+            clear.addEventListener('click', function () {
+                photos.filter(function (p) { return p.status === 'done'; }).forEach(removePhoto);
+                doneByCategory = {}; hideBanner(); refreshAll();
+            });
+            actions.appendChild(clear);
+        }
+        box.appendChild(actions);
+        showBanner(problems ? 'error' : 'ok', box);
+        banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         refreshAll();
     }
+
+    // Leaving the page in the middle of an upload loses the rest of it.
+    window.addEventListener('beforeunload', function (e) {
+        if (uploading) { e.preventDefault(); e.returnValue = ''; }
+    });
 
     btnUpload.addEventListener('click', startUpload);
 

@@ -615,3 +615,10 @@ button.small{padding:6px 12px;font-size:.85rem}
 .comment-list.compact .comment-thumb{flex-basis:72px;width:72px;height:48px}
 @media (max-width:900px){.stats-glance{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:560px){.comment-thumb{flex-basis:64px;width:64px;height:44px}.comment-row{gap:10px;flex-wrap:wrap}.comment-body{flex:1 1 calc(100% - 80px)}.comment-row form{margin-left:74px}}
+
+/* upload page: result / error box */
+.o-result-line{margin:8px 0 0;line-height:1.5;font-size:1rem}
+.o-result-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:12px}
+.o-btn-primary{background:#fff;color:#111;border:0;border-radius:8px;padding:9px 18px;font-weight:700;font-size:1rem;cursor:pointer}
+.o-btn-primary:hover{background:#f1f1f1}
+.o-tile.failed .o-msg{font-weight:600}

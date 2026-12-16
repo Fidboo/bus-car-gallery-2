@@ -6,6 +6,18 @@
 <h1>All topics</h1>
 <p class="result-count">{{ total }} topics with at least 3 photos. Click one to see all its photos.</p>
 
+{% if session.get('logged_in') %}
+<section class="topic-todo">
+    <h2>Topics waiting for a description <span class="hint">(only you see this · {{ written }} written so far)</span></h2>
+    <p class="hint">Topic pages with a few lines of text have the best chance of being found on Google. The biggest topics are listed first.</p>
+    {% if todo %}
+    <ul class="topic-list">
+        {% for t in todo %}<li><a href="{{ url_for('tag_page', slug=t.slug) }}">{{ t.name }}</a> <span class="hint">{{ t.count }}</span></li>{% endfor %}
+    </ul>
+    {% else %}<p>Every topic has a description. 🎉</p>{% endif %}
+</section>
+{% endif %}
+
 <nav class="topic-letters">
     {% for letter, items in groups %}<a href="#t-{{ letter }}">{{ letter }}</a>{% endfor %}
 </nav>

@@ -77,10 +77,10 @@ h2{margin:36px 0 14px;font-size:1.25rem;letter-spacing:-.015em;font-weight:600}
 .chip-active{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 
 /* ---------- Shared buttons ---------- */
-.search-bar button,.inline-form button,.comment-form button,.upload-form button,.button-link,button.danger{
+.search-bar button,.inline-form button,.comment-form button,.upload-form button,.topic-edit button,.button-link,button.danger{
     display:inline-block;padding:12px 22px;background:var(--ink);color:#fff;border:none;border-radius:10px;
     font-family:inherit;font-size:1rem;font-weight:600;cursor:pointer;text-decoration:none;line-height:1.3}
-.search-bar button:hover,.inline-form button:hover,.comment-form button:hover,.upload-form button:hover,.button-link:hover{background:var(--accent)}
+.search-bar button:hover,.inline-form button:hover,.comment-form button:hover,.upload-form button:hover,.topic-edit button:hover,.button-link:hover{background:var(--accent)}
 button.danger,.upload-form button.danger{background:var(--danger)}
 button.danger:hover,.upload-form button.danger:hover{background:#922626}
 
@@ -622,3 +622,13 @@ button.small{padding:6px 12px;font-size:.85rem}
 .o-btn-primary{background:#fff;color:#111;border:0;border-radius:8px;padding:9px 18px;font-weight:700;font-size:1rem;cursor:pointer}
 .o-btn-primary:hover{background:#f1f1f1}
 .o-tile.failed .o-msg{font-weight:600}
+
+/* topic pages: owner's description */
+.topic-text{max-width:760px;margin:6px 0 22px;font-size:1.02rem;line-height:1.65}
+.topic-text p{margin:0 0 12px}
+.topic-edit{max-width:760px;margin:0 0 24px;padding:12px 16px;border:1px dashed var(--line);border-radius:10px}
+.topic-edit summary{cursor:pointer;font-weight:600}
+.topic-edit textarea{width:100%;margin:10px 0;font:inherit;line-height:1.5;padding:10px;border:1px solid var(--line);border-radius:8px;box-sizing:border-box}
+.topic-edit-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.topic-todo{margin:0 0 30px;padding:16px 18px;border:1px dashed var(--line);border-radius:10px}
+.topic-todo h2{font-size:1.05rem;margin:0 0 6px}

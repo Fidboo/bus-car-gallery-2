@@ -248,6 +248,16 @@ def init_db():
             PRIMARY KEY (day, host)
         )
     """)
+    # A text the owner writes for a topic page (/tag/<slug>): what the photos
+    # show, history, background. Topic pages with real text are what search
+    # engines are most likely to index.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS topic_texts (
+            slug TEXT PRIMARY KEY,
+            body TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS tag_cache (
             category TEXT PRIMARY KEY,
@@ -1789,24 +1799,69 @@ def tag_page(slug):
     images = conn.execute(
         f"SELECT i.* FROM image_tags t JOIN images i ON i.id = t.image_id WHERE {where} "
         "ORDER BY i.id DESC LIMIT ? OFFSET ?", (*params, PER_PAGE, (page - 1) * PER_PAGE)).fetchall()
+    row = conn.execute("SELECT body FROM topic_texts WHERE slug = ?", (slug,)).fetchone()
     conn.close()
+    text = row["body"] if row else ""
     # A category filter (?cat=car) is for visitors; search engines get the whole topic.
     return render_template("tag.html", topic=info, images=images, page=page, pages=pages, cat=cat,
+                           text=text, paragraphs=text_paragraphs(text), max_text=MAX_TOPIC_TEXT,
                            shown=shown, cat_label=CATEGORY_MAP.get(cat, {}).get("label", ""),
                            indexable=info["count"] >= MIN_TOPIC_PHOTOS and not cat)
+
+
+MAX_TOPIC_TEXT = 5000
+
+
+def text_paragraphs(text):
+    """Owner's plain text -> list of paragraphs (each a list of lines).
+    A blank line starts a new paragraph; a single line break stays a line break."""
+    paras = []
+    for block in re.split(r"\n\s*\n", (text or "").replace("\r\n", "\n").strip()):
+        lines = [" ".join(l.split()) for l in block.split("\n")]
+        lines = [l for l in lines if l]
+        if lines:
+            paras.append(lines)
+    return paras
+
+
+@app.route("/tag/<slug>/text", methods=["POST"])
+@login_required
+def save_topic_text(slug):
+    body = (request.form.get("body") or "").replace("\r\n", "\n").strip()[:MAX_TOPIC_TEXT]
+    conn = get_db()
+    if topic_info(conn, slug) is None:
+        conn.close()
+        abort(404)
+    if body:
+        conn.execute("INSERT INTO topic_texts (slug, body, updated_at) VALUES (?, ?, ?) "
+                     "ON CONFLICT (slug) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
+                     (slug, body, utc_now_iso()))
+        flash("Description saved.")
+    else:
+        conn.execute("DELETE FROM topic_texts WHERE slug = ?", (slug,))
+        flash("Description removed.")
+    conn.commit()
+    conn.close()
+    return redirect(url_for("tag_page", slug=slug))
 
 
 @app.route("/tags")
 def tags_list():
     conn = get_db()
     topics = all_topics(conn)
+    todo, written = [], 0
+    if session.get("logged_in"):
+        have = {r[0] for r in conn.execute("SELECT slug FROM topic_texts")}
+        written = len(have)
+        todo = sorted((t for t in topics if t["slug"] not in have), key=lambda t: -t["count"])[:30]
     conn.close()
     groups = {}
     for t in topics:
         first = t["slug"][0]
         groups.setdefault(first.upper() if first.isalpha() else "0-9", []).append(t)
     order = sorted(groups, key=lambda k: (k == "0-9", k))
-    return render_template("tags.html", groups=[(k, groups[k]) for k in order], total=len(topics))
+    return render_template("tags.html", groups=[(k, groups[k]) for k in order], total=len(topics),
+                           todo=todo, written=written)
 
 
 @app.route("/license")

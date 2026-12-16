@@ -1,8 +1,13 @@
 {% extends "base.html" %}
 {% block title %}{{ topic.name }} - {{ topic.count }} photo{{ 's' if topic.count != 1 }}{% if page > 1 %} (page {{ page }}){% endif %} | Vehicle Gallery{% endblock %}
-{% block description %}{{ topic.count }} photo{{ 's' if topic.count != 1 }} tagged "{{ topic.name }}"{% if topic.categories %} ({% for c in topic.categories %}{{ c.label|lower }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}{% if topic.years %}, taken {{ topic.years[0] }}{% if topic.years[1] != topic.years[0] %}-{{ topic.years[1] }}{% endif %}{% endif %}. Personal vehicle photo collection.{% endblock %}
+{% block description %}{% if text %}{{ text|replace('\n', ' ')|truncate(160, True, '...') }}{% else %}{{ topic.count }} photo{{ 's' if topic.count != 1 }} tagged "{{ topic.name }}"{% if topic.categories %} ({% for c in topic.categories %}{{ c.label|lower }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}{% if topic.years %}, taken {{ topic.years[0] }}{% if topic.years[1] != topic.years[0] %}-{{ topic.years[1] }}{% endif %}{% endif %}. Personal vehicle photo collection.{% endif %}{% endblock %}
 {% block robots %}{% if not indexable %}<meta name="robots" content="noindex, follow">{% endif %}{% endblock %}
 {% block canonical %}{{ absolute_url(url_for('tag_page', slug=topic.slug, page=(page if page > 1 and not cat else None))) }}{% endblock %}
+{% block head_extra %}{% if text and indexable %}<script type="application/ld+json">{{ {
+    "@context": "https://schema.org", "@type": "CollectionPage", "name": topic.name,
+    "description": text|replace('\n', ' ')|truncate(300, True, '...'),
+    "url": absolute_url(url_for('tag_page', slug=topic.slug))
+}|tojson }}</script>{% endif %}{% endblock %}
 {% block content %}
 
 <p class="back-link"><a href="{{ url_for('tags_list') }}">&larr; All topics</a></p>
@@ -11,6 +16,27 @@
 <p class="result-count">
     {{ topic.count }} photo{{ 's' if topic.count != 1 }} tagged "{{ topic.name }}"{% if topic.years %}, taken {{ topic.years[0] }}{% if topic.years[1] != topic.years[0] %}–{{ topic.years[1] }}{% endif %}{% endif %}.
 </p>
+
+{% if paragraphs %}
+<div class="topic-text">
+    {% for para in paragraphs %}<p>{% for line in para %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>{% endfor %}
+</div>
+{% endif %}
+
+{% if session.get('logged_in') %}
+<details class="topic-edit" {{ 'open' if not text and page == 1 and not cat }}>
+    <summary>{{ 'Edit the description' if text else 'Add a description for this topic' }}</summary>
+    <form method="post" action="{{ url_for('save_topic_text', slug=topic.slug) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <p class="hint">A few lines in English about what these photos show – for example the history, where and when they were taken, or what makes them special. Leave an empty line between paragraphs. Only you can see this box; visitors see the text above the photos.</p>
+        <textarea name="body" rows="7" maxlength="{{ max_text }}" placeholder="e.g. Arriva took over many routes around Aalborg in the 2000s. These photos follow their buses from ...">{{ text }}</textarea>
+        <div class="topic-edit-actions">
+            <button type="submit">Save description</button>
+            {% if text %}<span class="hint">To remove it, empty the box and save.</span>{% endif %}
+        </div>
+    </form>
+</details>
+{% endif %}
 {% if topic.categories|length > 1 %}
 <div class="filter-chips topic-cats">
     <a class="chip {{ 'chip-active' if not cat }}" href="{{ url_for('tag_page', slug=topic.slug) }}">All ({{ topic.count }})</a>

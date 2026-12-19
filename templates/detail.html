@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ image['title'] }} - {{ category_label }} | Vehicle Gallery{% endblock %}
-{% block description %}{{ about|join(' ')|truncate(160, True, '...') }}{% endblock %}
+{% block description %}{{ (image['caption'] or image_alt(image))|truncate(160, True, '...') }}{% endblock %}
 {% block canonical %}{{ absolute_url(url_for('image_detail', image_id=image['id'], slug=slugify(image['title']))) }}{% endblock %}
 {% block head_extra %}
     <meta property="og:type" content="website">
@@ -13,8 +13,8 @@
         "@context": "https://schema.org",
         "@type": "ImageObject",
         "name": image['title'],
-        "description": about|join(' '),
         "caption": image['caption'] or image['title'],
+        "description": image['caption'] or image_alt(image),
         "contentUrl": absolute_url(media_url('uploads', image['filename'])),
         "thumbnailUrl": absolute_url(thumb_url(image['thumbnail'], image['filename'])),
         "url": page_url,

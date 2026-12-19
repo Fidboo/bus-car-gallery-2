@@ -76,7 +76,9 @@ def test_grid_and_prev_next_links_use_clean_urls(appmod):
     # a search keeps its context for visitors only
     search = c.get("/category/bus?q=bus").get_data(as_text=True)
     assert f'href="/image/{a}-first-bus" data-ctx="?cat=bus&amp;q=bus"' in search
-    assert "Disallow: /image/*?" in c.get("/robots.txt").get_data(as_text=True)
+    # Google may crawl the old ?album= / ?q= addresses, so it sees the canonical / noindex and drops them
+    robots = c.get("/robots.txt").get_data(as_text=True)
+    assert "/image/*?" not in robots and "q=" not in robots
 
 
 def test_search_results_are_noindex_but_category_is_not(appmod):

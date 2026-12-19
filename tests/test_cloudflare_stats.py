@@ -88,7 +88,7 @@ def test_links_and_sitemap_use_https_and_no_empty_q(appmod, monkeypatch):
     assert 'rel="canonical" href="https://' in html
     assert "<loc>https://" in c.get("/sitemap-images-1.xml").get_data(as_text=True)
     robots = c.get("/robots.txt").get_data(as_text=True)
-    assert "Sitemap: https://" in robots and "Allow: /*?q=&" in robots
+    assert "Sitemap: https://" in robots and "q=" not in robots
 
 
 def test_period_choice_and_every_day_in_chart(appmod, monkeypatch):
